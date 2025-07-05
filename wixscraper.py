@@ -812,8 +812,12 @@ async def main():
     # Get the hostname
     hostname = urlparse(site).hostname
 
-    # Use microsoft edge as the browser, set width and height to 1920x1080
-    browser = await launch(headless=False, defaultViewport= None, executablePath='C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', args=['--window-size=1920,1080'])
+    # use default chromium from pyppeteer
+    browser = await launch(
+        headless=True,
+        defaultViewport=None,
+        args=['--window-size=1920,1080']
+    )
     
     page = await browser.newPage()
     await page.goto(site)
