@@ -5,6 +5,7 @@ from pyppeteer import launch
 import asyncio
 import os
 import requests
+import hashlib
 from PIL import Image
 
 # Scroll to the bottom to load all content
@@ -383,42 +384,57 @@ lightModeFix = '''<style>
     </style></head>'''
 
 async def makeLocalImages(page, hostname, forceDownloadAgain):
-        # Create images folder if it doesn't exist in hostname folder
-    if not os.path.exists(hostname + '/images'):
-        os.makedirs(hostname + '/images')
+    images_dir = os.path.join(hostname, 'images')
+    os.makedirs(images_dir, exist_ok=True)
 
-    # Download all images
+    # Get all image links from the page
     imageLinks = await page.querySelectorAllEval('img', 'nodes => nodes.map(n => n.src)')
 
-    for link in imageLinks:
+    # Create a mapping from original URL to hashed filename
+    url_to_hash = {}
 
-        # If a webp version of the image already exists, skip it
-        if(not forceDownloadAgain and os.path.exists(hostname + '/images/' + link.split('/')[-1].split('.')[0] + '.webp')):
+    for link in imageLinks:
+        if not link:
             continue
 
-        # Fetch each image and save it to the images folder
-        # Download using requests
-        # Get the image name
-        imageName = link.split('/')[-1]
-        r = requests.get(link, allow_redirects=True)
-        open(hostname + '/images/' + imageName, 'wb').write(r.content)
+        hash_name = hashlib.sha256(link.encode()).hexdigest()
+        webp_name = hash_name + '.webp'
+        webp_path = os.path.join(images_dir, webp_name)
+        temp_path = os.path.join(images_dir, hash_name + '_temp')
 
-        # Convert each image to WebP
-        im = Image.open(hostname + '/images/' + imageName)
-        im.save(hostname + '/images/' + imageName.split('.')[0] + '.webp', 'webp')
+        url_to_hash[link] = webp_name
 
-        # Delete the original image
-        os.remove(hostname + '/images/' + imageName)
+        if not forceDownloadAgain and os.path.exists(webp_path):
+            continue
 
-    # Replace all image links with the local image links, using the webp format
-    await page.evaluate('''() => {
-        const elements = document.querySelectorAll('img');
-        for (const element of elements) {
-            element.src = '/images/' + element.src.split('/').slice(-1)[0].split('.')[0] + '.webp';
-            // remove any srcset
-            element.removeAttribute('srcset');
-        }
-    }''')
+        try:
+            r = requests.get(link, allow_redirects=True, timeout=10)
+            with open(temp_path, 'wb') as f:
+                f.write(r.content)
+
+            im = Image.open(temp_path).convert("RGB")
+            im.save(webp_path, 'webp')
+            os.remove(temp_path)
+
+        except Exception as e:
+            print(f"Failed to process image {link}: {e}")
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    # Replace image links in the DOM
+    await page.evaluate(
+        '''(urlToHash) => {
+            const elements = document.querySelectorAll('img');
+            for (const element of elements) {
+                const original = element.src;
+                if (urlToHash[original]) {
+                    element.src = '/images/' + urlToHash[original];
+                    element.removeAttribute('srcset');
+                }
+            }
+        }''',
+        url_to_hash  # This gets passed into the browser context
+    )
 
 async def makeFontsLocal(page, hostname, forceDownloadAgain):
         # Make all fonts local
@@ -796,8 +812,12 @@ async def main():
     # Get the hostname
     hostname = urlparse(site).hostname
 
-    # Use microsoft edge as the browser, set width and height to 1920x1080
-    browser = await launch(headless=False, defaultViewport= None, executablePath='C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', args=['--window-size=1920,1080'])
+    # use default chromium from pyppeteer
+    browser = await launch(
+        headless=True,
+        defaultViewport=None,
+        args=['--window-size=1920,1080']
+    )
     
     page = await browser.newPage()
     await page.goto(site)
@@ -878,5 +898,5 @@ async def main():
         
     #await browser.close()
 
-asyncio.get_event_loop().run_until_complete(main())
+asyncio.run(main())
 
