@@ -392,6 +392,10 @@ async def makeLocalImages(page, hostname, forceDownloadAgain):
 
     for link in imageLinks:
 
+        # Skip data URIs (base64 encoded images)
+        if link.startswith('data:'):
+            continue
+
         # If a webp version of the image already exists, skip it
         if(not forceDownloadAgain and os.path.exists(hostname + '/images/' + link.split('/')[-1].split('.')[0] + '.webp')):
             continue
