@@ -1,36 +1,92 @@
 {
-    "site": "https://example.wixsite.com/example1",
-    "blockPrimaryFolder": "example1",
+    "site": "https://fgamlet.wixsite.com/12345",
+    "blockPrimaryFolder": "12345",
     "wait": 3,
     "recursive": "True",
     "darkWebsite": "False",
     "forceDownloadAgain": "False",
+    "defaultLang": "uk",
+    "wixDefaultLang": "ru",
+    "langs": [
+        "ru",
+        "pl"
+    ],
     "metatags": {
-        "/example1": {
-            "title": "Example1 | The Best Wix Website",
-            "description": "Example1 is the best Wix website of all time.",
-            "keywords": "example keyword, example1 keyword",
-            "canonical": "https://example1.com/",
-            "image": "https://example1.com/banner.png",
-            "author": "Example1 Author"
+        "/12345": {
+            "title": "Julian Motors | Підбір авто та виїзна діагностика в Польщі",
+            "description": "Професійний підбір авто та виїзна діагностика автомобілів у Вроцлаві та по всій Польщі. Понад 5 років на ринку. Перевірка авто за всіма параметрами.",
+            "keywords": "підбір авто польща, виїзна діагностика, перевірка авто, купити авто в польщі, підбір авто вроцлав, Julian Motors",
+            "canonical": "https://mkrvmotors.com/",
+            "image": "https://mkrvmotors.com/images/banner.webp",
+            "author": "Yulian Tseberskyi Motors",
+            "ru": {
+                "title": "Julian Motors | Автоподбор и выездная диагностика в Польше",
+                "description": "Профессиональный автоподбор и выездная диагностика автомобилей во Вроцлаве и по всей Польше. Свыше 5 лет на рынке. Проверка авто по всем параметрам.",
+                "keywords": "автоподбор польша, выездная диагностика, проверка авто, купить авто в польше, автоподбор вроцлав, Julian Motors"
+            },
+            "pl": {
+                "title": "Julian Motors | Dobór auta i mobilna diagnostyka w Polsce",
+                "description": "Profesjonalny dobór auta i mobilna diagnostyka samochodów we Wrocławiu i w całej Polsce. Ponad 5 lat na rynku. Sprawdzenie auta pod każdym kątem.",
+                "keywords": "dobór auta polska, mobilna diagnostyka, sprawdzenie samochodu, kupić auto w Polsce, dobór auta Wrocław, Julian Motors"
+            }
         },
-        "/example1/about": {
-            "title": "About | Example1 Website",
-            "description": "About Example1 which is the best Wix website of all time.",
-            "keywords": "example keyword, example1 keyword",
-            "canonical": "https://example1.com/about",
-            "image": "https://example1.com/banner.png",
-            "author": "Example1 Author"
+        "/12345/general-9": {
+            "title": "Як купити машину в Польщі | Julian Motors",
+            "description": "Що потрібно для купівлі автомобіля в Польщі: необхідні документи, порядок реєстрації та корисні поради від Julian Motors.",
+            "keywords": "купити машину в польщі, документи для купівлі авто, реєстрація авто польща, umowa kupna sprzedaży",
+            "canonical": "https://mkrvmotors.com/general-9",
+            "image": "https://mkrvmotors.com/images/banner.webp",
+            "author": "Yulian Tseberskyi Motors",
+            "ru": {
+                "title": "Как купить машину в Польше | Julian Motors",
+                "description": "Что нужно для покупки автомобиля в Польше: необходимые документы, порядок регистрации и полезные советы от Julian Motors.",
+                "keywords": "купить машину в польше, документы для покупки авто, регистрация авто польша, umowa kupna sprzedaży"
+            },
+            "pl": {
+                "title": "Jak kupić samochód w Polsce | Julian Motors",
+                "description": "Co potrzebne do zakupu samochodu w Polsce: wymagane dokumenty, procedura rejestracji i przydatne wskazówki od Julian Motors.",
+                "keywords": "kupić samochód w Polsce, dokumenty do kupna auta, rejestracja auta Polska, umowa kupna sprzedaży"
+            }
+        },
+        "/12345/mkrvmotors": {
+            "title": "Послуги та ціни | Julian Motors — Підбір авто в Польщі",
+            "description": "Професійна виїзна діагностика та підбір авто в Польщі. Перевірка авто від 219 zł, пошук автомобіля від 749 zł. Вроцлав та вся Польща.",
+            "keywords": "послуги підбір авто польща, ціни виїзна діагностика, перевірка авто польща, пошук авто польща, підбір авто вроцлав ціна",
+            "canonical": "https://mkrvmotors.com/mkrvmotors",
+            "image": "https://mkrvmotors.com/images/banner.webp",
+            "author": "Yulian Tseberskyi Motors",
+            "ru": {
+                "title": "Услуги и цены | Julian Motors — Автоподбор в Польше",
+                "description": "Профессиональная выездная диагностика и автоподбор в Польше. Проверка авто от 219 zł, поиск автомобиля от 749 zł. Вроцлав и вся Польша.",
+                "keywords": "услуги автоподбор польша, цены выездная диагностика, проверка авто польша, поиск авто польша, автоподбор вроцлав цена"
+            },
+            "pl": {
+                "title": "Usługi i ceny | Julian Motors — Dobór auta w Polsce",
+                "description": "Profesjonalna mobilna diagnostyka i dobór auta w Polsce. Sprawdzenie auta od 219 zł, poszukiwanie samochodu od 749 zł. Wrocław i cała Polska.",
+                "keywords": "usługi dobór auta Polska, ceny mobilna diagnostyka, sprawdzenie auta Polska, poszukiwanie auta Polska, dobór auta Wrocław cena"
+            }
+        }
+    },
+    "carouselInsertions": [
+        {
+            "insertBefore": "194c5d_17a625e617a7429383ad355847b0ac5a~mv2.webp",
+            "image": "/images/the porshe.jpg"
+        }
+    ],
+    "textReplacements": {
+        "ru": {},
+        "pl": {
+            "Что нужно для покупки": "Co potrzebne do zakupu"
         }
     },
     "mapData": {
-        "latitude": "32.0879315",
-        "longitude": "34.797246",
-        "zoom": "12",
+        "latitude": "51.1079",
+        "longitude": "17.0185",
+        "zoom": "14",
         "mapMarker": {
-            "latitude": "32.0879315",
-            "longitude": "34.797246",
-            "popup": "<p>Wix HQ, Tel Aviv, Israel</p>"
+            "latitude": "51.1079",
+            "longitude": "17.0185",
+            "popup": "<p>Julian Motors, ul. Legnicka 33c, Wrocław</p>"
         }
     }
 }

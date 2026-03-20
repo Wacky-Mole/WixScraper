@@ -85,8 +85,10 @@ async def fix_gallery(page):
         await page.addStyleTag(url='https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick-theme.css')
         await page.addScriptTag(url='https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick.min.js')
 
-        # Get all img links
-        img_links = await gallery.querySelectorAllEval('img', 'nodes => nodes.map(n => n.src)')
+        # Get all img links (src and data-src for lazy-loaded images)
+        img_links = await gallery.querySelectorAllEval('img', 'nodes => nodes.map(n => n.src || n.getAttribute("data-src") || "").filter(Boolean)')
+        datasrc_links = await gallery.querySelectorAllEval('img[data-src]', 'nodes => nodes.map(n => n.getAttribute("data-src")).filter(Boolean)')
+        img_links = list(dict.fromkeys([u for u in img_links + datasrc_links if u and u.startswith('http')]))
     
         # Create the carousel and insert it two parents above the gallery
         await page.evaluate('''() => {
@@ -139,6 +141,66 @@ async def fix_gallery(page):
             });
         });
         });''')
+
+        # Fix arrow and dot visibility for the gallery carousel
+        await page.addStyleTag(content='''
+        [data-hook="tpa-components-provider"],
+        [class*="pro-gallery"] {
+            height: auto !important;
+            max-height: none !important;
+            overflow: visible !important;
+        }
+        .slick-carousel {
+            position: relative;
+            padding-bottom: 40px;
+            height: auto !important;
+            max-height: none !important;
+        }
+        .slick-carousel .slick-list,
+        .slick-carousel .slick-track,
+        .slick-carousel .slick-slide,
+        .slick-carousel .slick-slide > div {
+            height: auto !important;
+            max-height: none !important;
+        }
+        .slick-carousel img {
+            width: 100%;
+            height: auto !important;
+            max-height: none !important;
+            object-fit: contain !important;
+            display: block;
+        }
+        .slick-carousel .slick-prev,
+        .slick-carousel .slick-next {
+            z-index: 100;
+            width: 36px;
+            height: 36px;
+            background: rgba(0,0,0,0.45);
+            border-radius: 50%;
+        }
+        .slick-carousel .slick-prev { left: 10px; }
+        .slick-carousel .slick-next { right: 10px; }
+        .slick-carousel .slick-prev:before,
+        .slick-carousel .slick-next:before {
+            color: white;
+            opacity: 1;
+        }
+        .slick-carousel .slick-dots {
+            bottom: 6px;
+        }
+        .slick-carousel .slick-dots li button:before {
+            color: #333;
+            opacity: 0.5;
+            font-size: 10px;
+        }
+        .slick-carousel .slick-dots li.slick-active button:before {
+            color: #333;
+            opacity: 1;
+        }
+        #comp-ifqtfs8k {
+            margin-top: 0 !important;
+        }
+        ''')
 
 async def fix_googlemap(page, mapData):
 
@@ -356,7 +418,47 @@ slideFix = '''<script>
                 ]
             });
         });
-    });</script></body>'''
+    });</script>
+<script>
+(function() {
+    var langRoutes = { 'uk': '/', 'ru': '/ru/', 'pl': '/pl/' };
+    function getCurrentLang() {
+        var p = window.location.pathname;
+        if (p === '/ru' || p.indexOf('/ru/') === 0) return 'ru';
+        if (p === '/pl' || p.indexOf('/pl/') === 0) return 'pl';
+        return 'uk';
+    }
+    function getPagePath() {
+        var p = window.location.pathname;
+        var cur = getCurrentLang();
+        if (cur === 'uk') return p;
+        var prefix = '/' + cur;
+        return p.indexOf(prefix) === 0 ? (p.slice(prefix.length) || '/') : p;
+    }
+    var handle = document.querySelector('[data-testid="languages-dropdown-handle"]');
+    var menu = document.querySelector('[data-testid="languages-dropdown-handle-container"] [role="menu"]');
+    if (!handle || !menu) return;
+    menu.style.display = 'none';
+    handle.style.cursor = 'pointer';
+    handle.addEventListener('click', function(e) {
+        e.stopPropagation();
+        menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+    });
+    document.addEventListener('click', function() { menu.style.display = 'none'; });
+    ['uk', 'ru', 'pl'].forEach(function(lang) {
+        var opt = document.querySelector('[data-testid="dropdown-option-' + lang + '"]');
+        if (!opt) return;
+        opt.style.cursor = 'pointer';
+        opt.addEventListener('click', function(e) {
+            e.stopPropagation();
+            var page = getPagePath();
+            var root = langRoutes[lang];
+            var target = root === '/' ? page : root + (page === '/' ? '' : page.replace(/^\\//, ''));
+            window.location.href = target;
+        });
+    });
+})();
+</script></body>'''
 
 lightModeFix = '''<style>
         .slick-dots li button:before {
@@ -383,42 +485,126 @@ lightModeFix = '''<style>
     </style></head>'''
 
 async def makeLocalImages(page, hostname, forceDownloadAgain):
-        # Create images folder if it doesn't exist in hostname folder
+    from urllib.parse import unquote
+    # Create images folder if it doesn't exist in hostname folder
     if not os.path.exists(hostname + '/images'):
         os.makedirs(hostname + '/images')
 
-    # Download all images
-    imageLinks = await page.querySelectorAllEval('img', 'nodes => nodes.map(n => n.src)')
-
-    for link in imageLinks:
-
-        # If a webp version of the image already exists, skip it
-        if(not forceDownloadAgain and os.path.exists(hostname + '/images/' + link.split('/')[-1].split('.')[0] + '.webp')):
+    # Collect all img src AND srcset URLs, stripping Wix resize suffixes (/v1/fill/...)
+    imageLinks = await page.querySelectorAllEval('img', 'nodes => nodes.map(n => n.src).filter(Boolean)')
+    datasrcLinks = await page.querySelectorAllEval(
+        'img[data-src]',
+        'nodes => nodes.map(n => n.getAttribute("data-src")).filter(Boolean)'
+    )
+    srcsetLinks = await page.querySelectorAllEval(
+        'img[srcset]',
+        '''nodes => nodes.flatMap(n => n.srcset.split(',').map(s => s.trim().split(' ')[0]))'''
+    )
+    # For Wix CDN URLs, strip resize path so we download the full-res original
+    def strip_wix_resize(url):
+        if 'static.wixstatic.com/media/' in url:
+            # Keep only up to the ~mv2.xxx part, drop /v1/fill/... suffix
+            import re
+            m = re.match(r'(https://static\.wixstatic\.com/media/[^/]+(?:~mv2\.[a-z]+)?)', url)
+            if m:
+                return m.group(1)
+        return url
+    # Build a map: stripped_download_url → original_filename
+    # This preserves nice filenames (e.g. "Julian motors.png") while downloading from the base CDN URL
+    url_map = {}  # download_url -> save_name (original filename, decoded)
+    for u in imageLinks + datasrcLinks + srcsetLinks:
+        if not u.startswith('http://') and not u.startswith('https://'):
             continue
+        orig_name = unquote(u.split('/')[-1].split('?')[0])
+        dl_url = strip_wix_resize(u)
+        if dl_url not in url_map:
+            url_map[dl_url] = orig_name
 
-        # Fetch each image and save it to the images folder
-        # Download using requests
-        # Get the image name
-        imageName = link.split('/')[-1]
-        r = requests.get(link, allow_redirects=True)
-        open(hostname + '/images/' + imageName, 'wb').write(r.content)
+    def download_image(link, save_name):
+        webpName = save_name.rsplit('.', 1)[0] + '.webp'
+        if not forceDownloadAgain and os.path.exists(hostname + '/images/' + webpName):
+            return
+        try:
+            r = requests.get(link, allow_redirects=True, timeout=15)
+            r.raise_for_status()
+            raw_path = hostname + '/images/' + save_name
+            open(raw_path, 'wb').write(r.content)
+            im = Image.open(raw_path)
+            im.save(hostname + '/images/' + webpName, 'webp')
+            os.remove(raw_path)
+        except Exception as e:
+            print(f'Warning: could not download image {link}: {e}')
 
-        # Convert each image to WebP
-        im = Image.open(hostname + '/images/' + imageName)
-        im.save(hostname + '/images/' + imageName.split('.')[0] + '.webp', 'webp')
-
-        # Delete the original image
-        os.remove(hostname + '/images/' + imageName)
+    for dl_url, save_name in url_map.items():
+        download_image(dl_url, save_name)
 
     # Replace all image links with the local image links, using the webp format
     await page.evaluate('''() => {
         const elements = document.querySelectorAll('img');
         for (const element of elements) {
-            element.src = '/images/' + element.src.split('/').slice(-1)[0].split('.')[0] + '.webp';
-            // remove any srcset
+            const rawSrc = element.src || element.getAttribute('data-src') || '';
+            if (!rawSrc) continue;
+            const name = decodeURIComponent(rawSrc.split('/').slice(-1)[0].split('?')[0]);
+            const webpName = name.replace(/\\.[^.]+$/, '') + '.webp';
+            element.src = '/images/' + webpName;
             element.removeAttribute('srcset');
+            element.removeAttribute('data-src');
         }
     }''')
+
+async def makeJsLocal(hostname, forceDownloadAgain):
+    """Download CDN JS files used by the carousel/slider to a local /js/ folder."""
+    if not os.path.exists(hostname + '/js'):
+        os.makedirs(hostname + '/js')
+    if not os.path.exists(hostname + '/js/fonts'):
+        os.makedirs(hostname + '/js/fonts')
+
+    js_files = [
+        'https://cdn.jsdelivr.net/npm/jquery@3.6.4/dist/jquery.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick.min.js',
+    ]
+    css_files = [
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick.css',
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick-theme.css',
+    ]
+    # slick-theme.css references these font files relative to itself (./fonts/...)
+    slick_font_files = [
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/fonts/slick.eot',
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/fonts/slick.woff',
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/fonts/slick.ttf',
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/fonts/slick.svg',
+        'https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/ajax-loader.gif',
+    ]
+
+    for url in js_files + css_files:
+        fname = url.split('/')[-1]
+        ext_dir = hostname + '/js'
+        dest = ext_dir + '/' + fname
+        if not forceDownloadAgain and os.path.exists(dest):
+            continue
+        try:
+            r = requests.get(url, allow_redirects=True, timeout=15)
+            r.raise_for_status()
+            open(dest, 'wb').write(r.content)
+        except Exception as e:
+            print(f'Warning: could not download {url}: {e}')
+
+    for url in slick_font_files:
+        fname = url.split('/')[-1]
+        # ajax-loader.gif goes in /js/, font files go in /js/fonts/
+        if fname.endswith('.gif'):
+            dest = hostname + '/js/' + fname
+        else:
+            dest = hostname + '/js/fonts/' + fname
+        if not forceDownloadAgain and os.path.exists(dest):
+            continue
+        try:
+            r = requests.get(url, allow_redirects=True, timeout=15)
+            r.raise_for_status()
+            open(dest, 'wb').write(r.content)
+        except Exception as e:
+            print(f'Warning: could not download {url}: {e}')
+
 
 async def makeFontsLocal(page, hostname, forceDownloadAgain):
         # Make all fonts local
@@ -487,12 +673,12 @@ async def makeFontsLocal(page, hostname, forceDownloadAgain):
     }''')
 
 
-async def fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceDownloadAgain, metatags, mapData):
+async def fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceDownloadAgain, metatags, mapData, lang=None, textReplacements=None, carouselInsertions=None):
     
-    # Get the current page
-    key = page.url.split(hostname)[1]
+    # Get the current page (strip ?lang=XX query param for key lookup)
+    key = page.url.split(hostname)[1].split('?')[0]
 
-    print("Current page: " + key)
+    print("Current page: " + key + (f" [lang={lang}]" if lang else ""))
     
     await asyncio.sleep(wait)
     await scroll_to_bottom(page)
@@ -535,6 +721,9 @@ async def fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceD
     # Make all fonts local
     await makeFontsLocal(page, hostname, forceDownloadAgain)
 
+    # Download CDN JS/CSS files locally
+    await makeJsLocal(hostname, forceDownloadAgain)
+
     # Meta fixes
     # Delete all meta tags
     await page.evaluate('''() => {
@@ -549,14 +738,33 @@ async def fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceD
         print("Warning: No metatags defined for this page. Using default metatags.")
         key = '/'
        
-    title = metatags[key]['title']
-    description = metatags[key]['description']
-    keywords = metatags[key]['keywords']
-    canonical = metatags[key]['canonical']
-    image = metatags[key]['image']
-    author = metatags[key]['author']
+    # Use lang-specific overrides for title/description/keywords if available
+    _entry = metatags[key]
+    _lang_entry = _entry.get(lang, {}) if lang else {}
+    title = _lang_entry.get('title', _entry['title'])
+    description = _lang_entry.get('description', _entry['description'])
+    keywords = _lang_entry.get('keywords', _entry['keywords'])
+    canonical = _entry['canonical']
+    image = _entry['image']
+    author = _entry['author']
+
+    # For language variants, insert /lang into the canonical URL
+    if lang:
+        from urllib.parse import urlparse as _up, urlunparse as _un
+        _cp = _up(canonical)
+        _lang_path = f'/{lang}' + (_cp.path if _cp.path != '/' else '/')
+        canonical = _un((_cp.scheme, _cp.netloc, _lang_path, '', '', ''))
+
+    # Remove cookie consent banner
+    await page.evaluate('''() => {
+        const banner = document.querySelector('[data-hook="consent-banner-root"]');
+        if (banner) banner.remove();
+        const closeBtn = document.querySelector('.consent-banner-close-button-container');
+        if (closeBtn) closeBtn.remove();
+    }''')
 
     await page.evaluate(f'''() => {{
+        document.querySelectorAll('title').forEach(el => el.remove());
         const element = document.createElement('title');
         element.innerText = '{title}';
         document.querySelector('head').appendChild(element);
@@ -689,6 +897,12 @@ async def fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceD
 
     await page.evaluate('''() => {
         const element = document.createElement('meta');
+        element.setAttribute('charset', 'utf-8');
+        document.querySelector('head').insertBefore(element, document.querySelector('head').firstChild);
+    }''')
+
+    await page.evaluate('''() => {
+        const element = document.createElement('meta');
         element.name = 'robots';
         element.content = 'index, follow';
         document.querySelector('head').appendChild(element);
@@ -762,13 +976,57 @@ async def fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceD
     # Any empty hrefs are now root hrefs, replace them with /
     html = html.replace('href=""', 'href="/"')
 
+    # For language variants: strip stray ?lang=XX from hrefs and prefix internal paths
+    if lang:
+        import re as _re
+        # Strip ?lang=XX from any hrefs that may have leaked through
+        html = _re.sub(r'(href="[^"]*?)\?lang=[a-z]+([^"]*")', r'\1\2', html)
+        # Prefix all root-relative page hrefs with /lang (skip asset dirs)
+        _asset_prefixes = ('/js/', '/images/', '/fonts/', '/favicon', '/apple-touch', '/site.webmanifest')
+        def _add_lang(m):
+            path = m.group(1)
+            if any(path.startswith(p) for p in _asset_prefixes):
+                return m.group(0)
+            return f'href="/{lang}{path}"'
+        html = _re.sub(r'href="(/[^"]*)"', _add_lang, html)
+
     # Remove browser-sentry script
     html = html.replace('<script src="https://browser.sentry-cdn.com/6.18.2/bundle.min.js" defer></script>', '')
     html = html.replace('//static.parastorage.com', 'https://static.parastorage.com')
 
-    # https://stackoverflow.com/questions/60357083/does-not-use-passive-listeners-to-improve-scrolling-performance-lighthouse-repo
-    html = html.replace('<script src="https://cdn.jsdelivr.net/npm/jquery@3.6.4/dist/jquery.min.js" defer=""></script>', 
-    '''<script src="https://cdn.jsdelivr.net/npm/jquery@3.6.4/dist/jquery.min.js" defer=""></script><script>window.addEventListener('DOMContentLoaded', function() { jQuery.event.special.touchstart = { setup: function( _, ns, handle ) { this.addEventListener("touchstart", handle, { passive: !ns.includes("noPreventDefault") }); } }; jQuery.event.special.touchmove = { setup: function( _, ns, handle ) { this.addEventListener("touchmove", handle, { passive: !ns.includes("noPreventDefault") }); } }; jQuery.event.special.wheel = { setup: function( _, ns, handle ){ this.addEventListener("wheel", handle, { passive: true }); } }; jQuery.event.special.mousewheel = { setup: function( _, ns, handle ){ this.addEventListener("mousewheel", handle, { passive: true }); } }; });</script>''')
+    # Replace CDN JS/CSS with local copies
+    html = html.replace('https://cdn.jsdelivr.net/npm/jquery@3.6.4/dist/jquery.min.js', '/js/jquery.min.js')
+    html = html.replace('https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick.min.js', '/js/slick.min.js')
+    html = html.replace('https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick.css', '/js/slick.css')
+    html = html.replace('https://cdnjs.cloudflare.com/ajax/libs/slick-carousel/1.9.0/slick-theme.css', '/js/slick-theme.css')
+
+    # Passive listener fix for jquery touch events
+    html = html.replace('<script src="/js/jquery.min.js" defer=""></script>',
+    '''<script src="/js/jquery.min.js" defer=""></script><script>window.addEventListener('DOMContentLoaded', function() { jQuery.event.special.touchstart = { setup: function( _, ns, handle ) { this.addEventListener("touchstart", handle, { passive: !ns.includes("noPreventDefault") }); } }; jQuery.event.special.touchmove = { setup: function( _, ns, handle ) { this.addEventListener("touchmove", handle, { passive: !ns.includes("noPreventDefault") }); } }; jQuery.event.special.wheel = { setup: function( _, ns, handle ){ this.addEventListener("wheel", handle, { passive: true }); } }; jQuery.event.special.mousewheel = { setup: function( _, ns, handle ){ this.addEventListener("mousewheel", handle, { passive: true }); } }; });</script>''')
+
+    # Remove fixed pixel height ONLY from the pro-gallery container (prevents carousel clipping)
+    import re as _re2
+    html = _re2.sub(
+        r'(#comp-kkohl36g\{[^}]*)(height:\d+px;)([^}]*\})',
+        lambda m: m.group(1) + 'height:auto;' + m.group(3),
+        html
+    )
+
+    # Apply per-language text replacements (for untranslated Wix content)
+    if lang and textReplacements and lang in textReplacements:
+        for old_text, new_text in textReplacements[lang].items():
+            html = html.replace(old_text, new_text)
+
+    # Apply carousel insertions (insert custom images before a specified image)
+    if carouselInsertions:
+        for ins in carouselInsertions:
+            anchor_src = ins.get('insertBefore', '')
+            new_src = ins.get('image', '')
+            if anchor_src and new_src:
+                anchor_tag = f'<img src="/images/{anchor_src}" alt="Gallery Image">'
+                new_tag = f'<img src="{new_src}" alt="Gallery Image">'
+                if anchor_tag in html and new_tag not in html:
+                    html = html.replace(anchor_tag, new_tag + anchor_tag, 1)
 
     # Add doctype HTML to start 
     html = '<!DOCTYPE html>' + html
@@ -792,91 +1050,107 @@ async def main():
     forceDownloadAgain = data['forceDownloadAgain'].lower() == 'true'
     metatags = data['metatags']
     mapData = data['mapData']
+    textReplacements = data.get('textReplacements', {})
+    carouselInsertions = data.get('carouselInsertions', [])
+    langs = data.get('langs', [])
+    default_lang = data.get('defaultLang', None)
+    wix_default_lang = data.get('wixDefaultLang', None)
 
     # Get the hostname
     hostname = urlparse(site).hostname
 
     # Use microsoft edge as the browser, set width and height to 1920x1080
-    browser = await launch(headless=False, defaultViewport= None, executablePath='C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', args=['--window-size=1920,1080'])
+    browser = await launch(headless=False, defaultViewport=None, executablePath='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args=['--window-size=1920,1080'])
     
     page = await browser.newPage()
-    await page.goto(site)
-    
-    print(site)
 
-    # Fix the first page
-    html = await fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceDownloadAgain,metatags, mapData)
+    async def scrape_all(url_lang=None, out_lang=None):
+        """Scrape all pages. url_lang = ?lang=XX query param, out_lang = subdir/href prefix."""
+        lang_suffix = f'?lang={url_lang}' if url_lang else ''
+        out_base = hostname + (f'/{out_lang}' if out_lang else '')
 
-    if not os.path.exists(hostname):
-        os.mkdir(hostname)
+        start_url = site + lang_suffix
+        await page.goto(start_url)
+        print(start_url)
 
-    with open(hostname + '/index.html', 'w', encoding="utf-8") as f:
-        f.write(html)
+        html = await fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceDownloadAgain, metatags, mapData, lang=out_lang, textReplacements=textReplacements, carouselInsertions=carouselInsertions)
 
-    if(recursive): 
-        seen = []
-        # Recursively go through all the local links and save them to the directory
-        async def save_links(page, links):
-            # Delete all links that are not local
-            links = [link for link in links if hostname in link]
-            # Delete all links with hash
-            links = [link for link in links if '#' not in link]
-            links = set(links)
-            #print(links)
+        if not os.path.exists(out_base):
+            os.makedirs(out_base)
+        with open(out_base + '/index.html', 'w', encoding='utf-8') as f:
+            f.write(html)
+
+        if recursive:
+            seen = []
             errors = {}
-            for link in links:
-                print(link)
-                if link in seen:
-                    continue
 
-                try:
+            async def save_links(page, links):
+                # Keep only local links, strip hashes
+                links = [link for link in links if hostname in link]
+                links = [link for link in links if '#' not in link]
+                # Normalise: strip any existing ?lang param, re-add current lang
+                normalised = []
+                for link in links:
+                    base = link.split('?')[0]
+                    normalised.append(base + lang_suffix if lang_suffix else base)
+                links = set(normalised)
 
-                    await page.goto(link)
-                    
-                    seen.append(link)
-
-                    html = await fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceDownloadAgain,metatags, mapData)
-
-                    # Write each page as index.html to a folder named after the page
-                    # Check if the hostname is nested inside another folder
-                    # Count number of slashes
-                    newlink = link.replace('https://', '').replace('http://', '')
-
-                    if(newlink.count('/') > 1 and blockPrimaryFolder not in newlink.split('/')[1]):
-                        # Create the folder
-                        if not os.path.exists(hostname + '/' + '/'.join(newlink.split('/')[1:])):
-                            os.makedirs(hostname + '/' + '/'.join(newlink.split('/')[1:]))
-                        with open(hostname + '/' + '/'.join(newlink.split('/')[1:]) + '/index.html', 'w', encoding="utf-8") as f:
-                            f.write(html)
-                    else:
-                        if not os.path.exists(hostname + '/' + link.split('/')[-1]):
-                            os.makedirs(hostname + '/' + link.split('/')[-1])
-                        with open(hostname + '/' + link.split('/')[-1] + '/index.html', 'w', encoding="utf-8") as f:
-                            f.write(html)
-                
-                    await save_links(page, await page.querySelectorAllEval('a', 'nodes => nodes.map(n => n.href)'))
-
-                except Exception as e:
-                    
-                    # Check the error count, if over 3, add link to the seen list (ignore)
-                    if(link in errors):
-                        errors[link] += 1
-                    else:
-                        errors[link] = 1
-
-                    if(errors[link] > 3):
-                        seen.append(link)
-                        print("Error: " + link + ". Giving up after 3 attempts. Added to seen list.")
+                for link in links:
+                    base_link = link.split('?')[0]
+                    if base_link in seen:
                         continue
 
-                    print(e)
-                    print("Error: " + link + ". Try " + str(errors[link]) + " of 3")
+                    try:
+                        await page.goto(link)
+                        seen.append(base_link)
 
-                    continue
+                        html = await fix_page(page, wait, hostname, blockPrimaryFolder, darkWebsite, forceDownloadAgain, metatags, mapData, lang=out_lang, textReplacements=textReplacements, carouselInsertions=carouselInsertions)
 
-        await save_links(page, await page.querySelectorAllEval('a', 'nodes => nodes.map(n => n.href)'))
-        
+                        # Determine save directory relative to out_base
+                        # parts: [hostname, blockPrimaryFolder, ...page_path...]
+                        newlink = base_link.replace('https://', '').replace('http://', '')
+                        parts = newlink.split('/')
+                        page_path = '/'.join(parts[2:]) if len(parts) > 2 else ''
+
+                        if page_path:
+                            save_dir = out_base + '/' + page_path
+                        else:
+                            save_dir = out_base
+
+                        if not os.path.exists(save_dir):
+                            os.makedirs(save_dir)
+                        with open(save_dir + '/index.html', 'w', encoding='utf-8') as f:
+                            f.write(html)
+
+                        await save_links(page, await page.querySelectorAllEval('a', 'nodes => nodes.map(n => n.href)'))
+
+                    except Exception as e:
+                        if link in errors:
+                            errors[link] += 1
+                        else:
+                            errors[link] = 1
+
+                        if errors[link] > 3:
+                            seen.append(base_link)
+                            print("Error: " + link + ". Giving up after 3 attempts. Added to seen list.")
+                            continue
+
+                        print(e)
+                        print("Error: " + link + ". Try " + str(errors[link]) + " of 3")
+                        continue
+
+            await save_links(page, await page.querySelectorAllEval('a', 'nodes => nodes.map(n => n.href)'))
+
+    # Root: fetch with defaultLang URL param, save at root (no href prefix)
+    await scrape_all(url_lang=default_lang, out_lang=None)
+
+    # Other langs: each gets its own subdir
+    for lang in langs:
+        # wixDefaultLang is served by Wix without any ?lang= param
+        url_l = None if lang == wix_default_lang else lang
+        await scrape_all(url_lang=url_l, out_lang=lang)
+
     #await browser.close()
 
-asyncio.get_event_loop().run_until_complete(main())
+asyncio.run(main())
 
